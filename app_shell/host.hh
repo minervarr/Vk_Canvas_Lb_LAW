@@ -252,6 +252,13 @@ public:
     // FLAG_KEEP_SCREEN_ON on the activity window.
     virtual void setKeepAwake(bool on) = 0;
 
+    // Take every key for this window while it is focused, so the compositor's
+    // own shortcuts (volume keys, workspace bindings) stop answering first.
+    // Wayland: zwp_keyboard_shortcuts_inhibit_v1, which is all-or-nothing and
+    // up to the compositor. Everywhere else the focused window already gets
+    // its keys, so the default is a no-op rather than a pure virtual.
+    virtual void setShortcutsGrab(bool on) { (void)on; }
+
     // Cross-thread wakeup: safe to call from any thread. The three integers
     // come back out of AppView::onAppEvent() unread, on the UI thread, inside
     // pump().

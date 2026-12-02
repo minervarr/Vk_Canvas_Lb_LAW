@@ -2,6 +2,7 @@
 
 #include "keys.hh"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
+#include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <linux/input-event-codes.h>
@@ -39,6 +40,9 @@ int keysym_to_keycode(xkb_keysym_t sym)
         case XKB_KEY_Right:     return key::Right;
         case XKB_KEY_Down:      return key::Down;
         case XKB_KEY_Delete:    return key::Delete;
+        case XKB_KEY_XF86AudioMute:        return key::VolumeMute;
+        case XKB_KEY_XF86AudioLowerVolume: return key::VolumeDown;
+        case XKB_KEY_XF86AudioRaiseVolume: return key::VolumeUp;
         case XKB_KEY_Shift_L:
         case XKB_KEY_Shift_R:   return key::Shift;
         case XKB_KEY_Control_L:
@@ -462,6 +466,9 @@ void WaylandDisplay::on_global(void* data, wl_registry* reg, uint32_t name,
     } else if (std::strcmp(iface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
         d->idle_inhibit_manager_ = bind<zwp_idle_inhibit_manager_v1>(
             reg, name, &zwp_idle_inhibit_manager_v1_interface, 1);
+    } else if (std::strcmp(iface, zwp_keyboard_shortcuts_inhibit_manager_v1_interface.name) == 0) {
+        d->shortcuts_manager_ = bind<zwp_keyboard_shortcuts_inhibit_manager_v1>(
+            reg, name, &zwp_keyboard_shortcuts_inhibit_manager_v1_interface, 1);
     } else if (std::strcmp(iface, wl_shm_interface.name) == 0) {
         g_cursor.shm = bind<wl_shm>(reg, name, &wl_shm_interface, 1);
     } else if (std::strcmp(iface, wl_output_interface.name) == 0) {
@@ -564,6 +571,11 @@ WaylandDisplay::~WaylandDisplay()
     for (auto& [surface, inh] : idle_inhibitors_) zwp_idle_inhibitor_v1_destroy(inh);
     idle_inhibitors_.clear();
     if (idle_inhibit_manager_) zwp_idle_inhibit_manager_v1_destroy(idle_inhibit_manager_);
+    for (auto& [surface, inh] : shortcuts_inhibitors_)
+        zwp_keyboard_shortcuts_inhibitor_v1_destroy(inh);
+    shortcuts_inhibitors_.clear();
+    if (shortcuts_manager_)
+        zwp_keyboard_shortcuts_inhibit_manager_v1_destroy(shortcuts_manager_);
     if (pointer_)  wl_pointer_destroy(pointer_);
     if (keyboard_) wl_keyboard_destroy(keyboard_);
     if (seat_)     wl_seat_destroy(seat_);
@@ -616,6 +628,32 @@ void WaylandDisplay::set_idle_inhibited(wl_surface* surface, bool inhibited)
         // "uninhibit" request.
         zwp_idle_inhibitor_v1_destroy(it->second);
         idle_inhibitors_.erase(it);
+    }
+}
+
+namespace {
+void shortcuts_active(void*, zwp_keyboard_shortcuts_inhibitor_v1*)
+{ std::fprintf(stderr, "[wayland] shortcuts inhibitor ACTIVE (compositor shortcuts off)\n"); }
+void shortcuts_inactive(void*, zwp_keyboard_shortcuts_inhibitor_v1*)
+{ std::fprintf(stderr, "[wayland] shortcuts inhibitor inactive (compositor shortcuts restored)\n"); }
+const zwp_keyboard_shortcuts_inhibitor_v1_listener kShortcutsListener = {
+    shortcuts_active, shortcuts_inactive };
+}  // namespace
+
+void WaylandDisplay::set_shortcuts_inhibited(wl_surface* surface, bool inhibited)
+{
+    if (!surface || !shortcuts_manager_ || !seat_) return;
+    auto it = shortcuts_inhibitors_.find(surface);
+    if (inhibited) {
+        if (it != shortcuts_inhibitors_.end()) return;           // already held
+        if (auto* inh = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(
+                            shortcuts_manager_, surface, seat_)) {
+            zwp_keyboard_shortcuts_inhibitor_v1_add_listener(inh, &kShortcutsListener, this);
+            shortcuts_inhibitors_[surface] = inh;
+        }
+    } else if (it != shortcuts_inhibitors_.end()) {
+        zwp_keyboard_shortcuts_inhibitor_v1_destroy(it->second);   // destroy IS release
+        shortcuts_inhibitors_.erase(it);
     }
 }
 

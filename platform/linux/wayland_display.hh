@@ -99,6 +99,14 @@ public:
     // inhibiting an already-inhibited surface does nothing.
     void set_idle_inhibited(wl_surface* surface, bool inhibited);
 
+    // Ask the compositor to stop handling ITS shortcuts (volume keys, $mod
+    // bindings) while `surface` has keyboard focus, delivering every key to
+    // us instead — zwp_keyboard_shortcuts_inhibit_v1. All-or-nothing by
+    // design of the protocol. The compositor decides (sway: `seat *
+    // shortcuts_inhibitor`, bindsym --inhibited as the escape hatch); a no-op
+    // where the manager is absent. Idempotent.
+    void set_shortcuts_inhibited(wl_surface* surface, bool inhibited);
+
     // Put UTF-8 text on the system clipboard (the selection). Needs the
     // compositor to expose wl_data_device_manager and a recent input serial
     // (captured from key/pointer events); a no-op if either is missing. The
@@ -203,6 +211,9 @@ private:
     // zwp_idle_inhibit* types only exist in the .cc, like xdg_wm_base.
     struct zwp_idle_inhibit_manager_v1* idle_inhibit_manager_ = nullptr;
     std::unordered_map<wl_surface*, struct zwp_idle_inhibitor_v1*> idle_inhibitors_;
+    // Same shape for keyboard-shortcut inhibitors (one per surface).
+    struct zwp_keyboard_shortcuts_inhibit_manager_v1* shortcuts_manager_ = nullptr;
+    std::unordered_map<wl_surface*, struct zwp_keyboard_shortcuts_inhibitor_v1*> shortcuts_inhibitors_;
     wl_surface* pointer_focus_  = nullptr;
     wl_surface* keyboard_focus_ = nullptr;
     double      pointer_x_ = 0.0, pointer_y_ = 0.0;

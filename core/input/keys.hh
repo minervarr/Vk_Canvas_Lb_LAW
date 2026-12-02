@@ -27,6 +27,12 @@ constexpr int Right     = 0x27;
 constexpr int Down      = 0x28;
 constexpr int Delete    = 0x2E;
 
+// Media volume keys (VK_VOLUME_MUTE/DOWN/UP). A compositor may consume these
+// before a focused client sees them; where it does not, they arrive here.
+constexpr int VolumeMute = 0xAD;
+constexpr int VolumeDown = 0xAE;
+constexpr int VolumeUp   = 0xAF;
+
 // '0'..'9' and 'A'..'Z' are their ASCII values (0x30..0x39, 0x41..0x5A).
 constexpr int Digit0 = 0x30;
 constexpr int A      = 0x41;

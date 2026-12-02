@@ -171,6 +171,11 @@ public:
         display_->set_idle_inhibited(window_->surface(), on);
     }
 
+    void setShortcutsGrab(bool on) override {
+        if (!window_) return;
+        display_->set_shortcuts_inhibited(window_->surface(), on);
+    }
+
     void postAppEvent(int id, intptr_t p1, intptr_t p2) override {
         {
             std::lock_guard<std::mutex> lk(eventsMu_);
