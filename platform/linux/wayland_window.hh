@@ -35,6 +35,10 @@ public:
                  static_cast<uint32_t>(logical_h_ * scale_) };
     }
 
+    // Wayland pointer/wheel positions are surface-local logical units; the
+    // renderer draws in buffer pixels. Hosts multiply by this to convert.
+    int32_t buffer_scale() const { return scale_; }
+
     void set_fullscreen(wl_output* output);   // null = compositor chooses
     void unset_fullscreen();
 

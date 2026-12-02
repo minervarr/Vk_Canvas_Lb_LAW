@@ -28,7 +28,9 @@ float Canvas::textWidth(std::string_view str, float size) const {
 }
 
 void Canvas::clear(Color c) {
-    if (shapes_) { rect(0.0f, 0.0f, float(screenW_), float(screenH_), c, 0.0f); return; }
+    // frontShapes_ sits above the winding pass, so a background must never be
+    // routed there; it belongs in out_ behind the fills.
+    if (shapes_ && !frontShapes_) { rect(0.0f, 0.0f, float(screenW_), float(screenH_), c, 0.0f); return; }
     float hw = float(screenW_) * 0.5f;
     float hh = float(screenH_) * 0.5f;
     emitFilledRect(out_, hw, hh, hw, hh, c.r, c.g, c.b, c.a);
@@ -49,7 +51,7 @@ void Canvas::emitShapeQuad_(float x0, float y0, float x1, float y1,
     auto vert = [&](float vx, float vy) {
         float rec[14] = { vx, vy, c.r, c.g, c.b, c.a,
                           kind, d[0], d[1], d[2], d[3], d[4], d[5], 0.0f };
-        shapes_->insert(shapes_->end(), rec, rec + 14);
+        shapeTarget_()->insert(shapeTarget_()->end(), rec, rec + 14);
     };
     vert(x0, y0); vert(x1, y0); vert(x1, y1);
     vert(x0, y0); vert(x1, y1); vert(x0, y1);
@@ -68,7 +70,7 @@ void Canvas::emitShapeQuadGrad_(float x0, float y0, float x1, float y1,
     auto vert = [&](float vx, float vy, Color c) {
         float rec[14] = { vx, vy, c.r, c.g, c.b, c.a,
                           kind, d[0], d[1], d[2], d[3], d[4], d[5], 0.0f };
-        shapes_->insert(shapes_->end(), rec, rec + 14);
+        shapeTarget_()->insert(shapeTarget_()->end(), rec, rec + 14);
     };
     vert(x0, y0, topLeft);    vert(x1, y0, topRight);    vert(x1, y1, bottomRight);
     vert(x0, y0, topLeft);    vert(x1, y1, bottomRight); vert(x0, y1, bottomLeft);
@@ -77,7 +79,7 @@ void Canvas::emitShapeQuadGrad_(float x0, float y0, float x1, float y1,
 void Canvas::rectGradient(float x, float y, float w, float h,
                           Color topLeft, Color topRight,
                           Color bottomLeft, Color bottomRight, float radius) {
-    if (shapes_ && !rotActive_) {
+    if (shapeTarget_() && !rotActive_) {
         float d[6] = { x + w * 0.5f, y + h * 0.5f, w * 0.5f, h * 0.5f, radius, 0.0f };
         emitShapeQuadGrad_(x, y, x + w, y + h, 0.0f, d,
                            topLeft, topRight, bottomLeft, bottomRight);
@@ -96,7 +98,7 @@ void Canvas::rectGradient(float x, float y, float w, float h,
 }
 
 void Canvas::rect(float x, float y, float w, float h, Color c, float radius) {
-    if (shapes_ && !rotActive_) {
+    if (shapeTarget_() && !rotActive_) {
         float d[6] = { x + w * 0.5f, y + h * 0.5f, w * 0.5f, h * 0.5f, radius, 0.0f };
         emitShapeQuad_(x, y, x + w, y + h, 0.0f, d, c);
         return;
@@ -142,7 +144,7 @@ void Canvas::rectOutline(float x, float y, float w, float h, Color c,
     const float hw = std::max(0.0f, w * 0.5f - half);
     const float hh = std::max(0.0f, h * 0.5f - half);
 
-    if (shapes_) {
+    if (shapeTarget_()) {
         // kind 3 = rounded-box outline; d1.z carries the half thickness.
         float d[6] = { cx, cy, hw, hh, path_radius, half };
         emitShapeQuad_(x, y, x + w, y + h, 3.0f, d, c);
@@ -211,7 +213,7 @@ void Canvas::imageFg(TextureHandle tex, float x, float y, float w, float h,
 
 void Canvas::triangle(float x0, float y0, float x1, float y1,
                       float x2, float y2, Color c) {
-    if (shapes_ && !rotActive_) {
+    if (shapeTarget_() && !rotActive_) {
         float d[6] = { x0, y0, x1, y1, x2, y2 };
         emitShapeQuad_(std::min({x0, x1, x2}), std::min({y0, y1, y2}),
                        std::max({x0, x1, x2}), std::max({y0, y1, y2}),
@@ -237,6 +239,33 @@ void Canvas::triangle(float x0, float y0, float x1, float y1,
     clipFrom_(start);
 }
 
+void Canvas::polygon(const float* xy, int count, Color c) {
+    if (!xy || count < 3) return;
+    size_t start = out_.size();
+    auto edge = [&](float ax, float ay, float bx, float by) {
+        // Same guards as polyline(): a zero-length line record divides by zero
+        // in the coverage shader, and NaN from a malformed ring corrupts tiles.
+        if (ax == bx && ay == by) return;
+        if (!std::isfinite(ax) || !std::isfinite(ay) ||
+            !std::isfinite(bx) || !std::isfinite(by)) return;
+        xform_(ax, ay);
+        xform_(bx, by);
+        float rec[kCurveFloats] = {0};
+        rec[0] = 6.0f;  // line segment, winding-fill pass
+        rec[1] = ax; rec[2] = ay;
+        rec[3] = bx; rec[4] = by;
+        rec[9] = c.r; rec[10] = c.g; rec[11] = c.b; rec[12] = c.a;
+        rec[kBBoxMinX] = std::min(ax, bx); rec[kBBoxMinY] = std::min(ay, by);
+        rec[kBBoxMaxX] = std::max(ax, bx); rec[kBBoxMaxY] = std::max(ay, by);
+        out_.insert(out_.end(), rec, rec + kCurveFloats);
+    };
+    for (int i = 0; i < count; ++i) {
+        int j = (i + 1) % count;
+        edge(xy[2 * i], xy[2 * i + 1], xy[2 * j], xy[2 * j + 1]);
+    }
+    clipFrom_(start);
+}
+
 void Canvas::emitCapsule_(float ax, float ay, float bx, float by, float r, Color c) {
     xform_(ax, ay);
     xform_(bx, by);
@@ -255,7 +284,7 @@ void Canvas::emitCapsule_(float ax, float ay, float bx, float by, float r, Color
 }
 
 void Canvas::segment(float x0, float y0, float x1, float y1, float thickness, Color c) {
-    if (shapes_ && !rotActive_) {
+    if (shapeTarget_() && !rotActive_) {
         float r = thickness * 0.5f;
         float d[6] = { x0, y0, x1, y1, r, 0.0f };
         emitShapeQuad_(std::min(x0, x1) - r, std::min(y0, y1) - r,
@@ -281,7 +310,7 @@ void Canvas::polyline(const float* xy, int count, float thickness, Color c) {
         if (ax == bx && ay == by) continue;
         if (!std::isfinite(ax) || !std::isfinite(ay) ||
             !std::isfinite(bx) || !std::isfinite(by)) continue;
-        if (shapes_ && !rotActive_) {
+        if (shapeTarget_() && !rotActive_) {
             float d[6] = { ax, ay, bx, by, r, 0.0f };
             emitShapeQuad_(std::min(ax, bx) - r, std::min(ay, by) - r,
                            std::max(ax, bx) + r, std::max(ay, by) + r,

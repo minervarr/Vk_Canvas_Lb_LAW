@@ -82,6 +82,13 @@ public:
   // in the order: background images -> vector overlay -> foreground images.
   void useImagesFg(std::vector<ImageDraw>* out) { imagesFg_ = out; }
 
+  // Route subsequent SDF primitives into `out` instead of shapes_. Pass the
+  // buffer as Renderer::draw()'s frontShapeVerts, which composites AFTER the
+  // winding overlay — the only layer above the curve fills. Borders, panels
+  // and UI chrome that must not be XORed by a country fill go here. Takes
+  // precedence over useShapes(); nullptr restores the shapes_ target.
+  void useFrontShapes(std::vector<float>* out) { frontShapes_ = out; }
+
   // Tone controls applied to every subsequent image()/imageFg() draw.
   //
   // A state-setter rather than four more parameters on image(), which already
@@ -247,6 +254,14 @@ public:
   // polyline() calls around invalid samples (asymptotes / NaN).
   void polyline(const float* xy, int count, float thickness, Color c);
 
+  // Fill a closed polygon through `count` screen points (xy = x0,y0,...),
+  // implicitly closing back to the first vertex. Emitted as line records in
+  // the nonzero-winding pass — the same rule glyphs fill with, so concave
+  // outlines and holes (an inner ring wound opposite) are exact without a
+  // triangulator. Always uses the winding path, even when useShapes() is
+  // active: there is no concave SDF polygon. Honors clip and rotation.
+  void polygon(const float* xy, int count, Color c);
+
   // The active MSDF font (for 2D math layout that needs OpenType MATH metrics,
   // constants and stretchy constructions). nullptr if text isn't MSDF-routed.
   const TextFont* msdfFont() const { return msdf_; }
@@ -296,7 +311,12 @@ private:
   const TextFont* msdf_ = nullptr;
   std::vector<float>* quads_ = nullptr;
   std::vector<float>* shapes_ = nullptr;
+  std::vector<float>* frontShapes_ = nullptr;
   std::vector<ImageDraw>* images_ = nullptr;
+  // Where SDF primitives go: the front layer when requested, else shapes_.
+  std::vector<float>* shapeTarget_() const {
+    return frontShapes_ ? frontShapes_ : shapes_;
+  }
   std::vector<ImageDraw>* imagesFg_ = nullptr;
 
   // Defaults chosen so an untouched Canvas emits exactly the ImageDraw it

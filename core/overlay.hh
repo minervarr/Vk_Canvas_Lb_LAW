@@ -33,8 +33,11 @@ public:
     // See shaders_src/coverage.slang's MAX_PER_WIND_TILE comment: raised from
     // 64 after tools/coverage_test (vulkan_font_engine) proved silent
     // registration drops past capacity can flip winding parity for a busy
-    // tile-row cell.
-    static constexpr uint32_t MAX_WINDING_PER_TILE = 256;
+    // tile-row cell. Raised again from 256 to 1024 for the Equal Earth map:
+    // 110m country edges concentrate in a few tiles when the map is fitted to
+    // the 848 px left of the data panel (measured 681/tile at 800×500).
+    // Memory at 1080p: 120×68×1025×4 ≈ 33 MB, allocated lazily.
+    static constexpr uint32_t MAX_WINDING_PER_TILE = 1024;
     static constexpr uint32_t WIND_STRIDE_U32      = MAX_WINDING_PER_TILE + 1;
 
     // Attach to an existing device + render pass. Pipelines and descriptor
